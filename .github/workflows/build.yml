@@ -40,6 +40,7 @@ jobs:
           repository: tastieredigitali/TD-Vexa
           token: ${{ secrets.SORGENTE_TOKEN }}
           ref: ${{ inputs.ramo || 'main' }}
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -69,7 +70,7 @@ jobs:
       - name: Test
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt -r requirements-test.txt
-          python -m pytest -q
+          python -m pytest -qpytest -q --tb=line
 
       - name: MSI
         id: msi
