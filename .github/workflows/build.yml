@@ -1,7 +1,8 @@
-# Sta nella repo pubblica TD-Vexa-per-Windows: compila il sorgente della repo privata TD-Vexa e pubblica qui i due
+# Sta nelle repo pubbliche che pubblicano il programma (TD-Vexa-per-Windows, e SciarraUP-per-Windows per lo stesso programma
+# con un altro nome: il nome viene dalla repo, lo cambia marca.py prima di fare gli MSI). Compila il sorgente della repo privata TD-Vexa e pubblica qui i due
 # MSI. Così la build non consuma i minuti delle repo private e i programmi installati scaricano gli aggiornamenti
 # senza credenziali. Il sorgente non passa mai di qui: solo il registro della build è pubblico.
-# Secret di questa repo: SORGENTE_TOKEN (token con Contents in lettura e scrittura sulla sola TD-Vexa), facoltativi
+# Secret di questa repo: SORGENTE_TOKEN (token con Contents in sola lettura sulla sola TD-Vexa), facoltativi
 # quelli della firma. Le licenze si creano con TD Licenze, il gestore unico della repo TD-Licenze: qui non si costruisce più.
 name: Build
 
@@ -40,7 +41,7 @@ jobs:
           repository: tastieredigitali/TD-Vexa
           token: ${{ secrets.SORGENTE_TOKEN }}
           ref: ${{ inputs.ramo || 'main' }}
-          persist-credentials: false
+          persist-credentials: false  # il token non resta in .git/config: pip, NuGet e gli script dopo non lo vedono
 
       - uses: actions/setup-python@v5
         with:
@@ -70,7 +71,16 @@ jobs:
       - name: Test
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt -r requirements-test.txt
-          python -m pytest -q --tb=line
+          python -m pytest -q --tb=line  # il registro è pubblico: se un test cade, niente righe di sorgente
+
+      # lo stesso programma con il nome di questa repo (in TD-Vexa-per-Windows non cambia niente); i test sopra girano sul sorgente com'è
+      - name: Nome del programma
+        shell: bash
+        run: |
+          python marca.py "$GITHUB_REPOSITORY"
+          NOME=$(python -c "import marca, sys; print(marca.nome_da(sys.argv[1]))" "$GITHUB_REPOSITORY")
+          echo "NOME=$NOME" >> "$GITHUB_ENV"
+          echo "SIGLA=${NOME// /-}" >> "$GITHUB_ENV"
 
       - name: MSI
         id: msi
@@ -93,8 +103,11 @@ jobs:
 
       # le schermate che il programma ha fatto di se stesso durante la prova, a ogni build anche se la prova si ferma:
       # stanno nella cartella schermate di questa repo, per guardare com'è venuto senza installarlo
+      # Sono solo da guardare: se GitHub rifiuta il push anche dopo tre prove (succede, con un suo errore interno come
+      # «fatal error in commit_refs»), il passo resta segnato ma la build va avanti e il rilascio esce lo stesso
       - name: Schermate del programma
         if: always()
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,11 +117,14 @@ jobs:
           rm -rf schermate-repo/schermate && mkdir -p schermate-repo/schermate
           cp build/schermate/* schermate-repo/schermate/
           cd schermate-repo
-          git config user.name "TD Vexa"
+          git config user.name "${NOME:-TD Vexa}"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A schermate
-          git diff --cached --quiet || git commit -q -m "Schermate della build $(cat ../VERSION)"
-          git push -q origin HEAD:main
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Schermate della build $(cat ../VERSION)"
+          # GitHub a volte rifiuta un push con un suo errore interno: si riprova, rimettendosi in coda a main se nel frattempo è cambiato
+          manda() { for prova in 1 2 3; do git push -q origin HEAD:main && return 0; echo "::warning::push rifiutato da GitHub (prova $prova di 3)"; [ $prova = 3 ] || { sleep $((prova * 20)); git pull -q --rebase origin main || true; }; done; return 1; }
+          manda || { echo "::warning::schermate non pubblicate: GitHub ha rifiutato il push tre volte. La build va avanti lo stesso"; exit 1; }
 
       # il programma controlla con questi file l'MSI che scarica per Aggiorna ora
       - name: SHA-256 degli MSI
@@ -127,8 +143,8 @@ jobs:
             gh release upload "$TAG" dist/*.msi dist/*.msi.sha256 --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" dist/*.msi dist/*.msi.sha256 --repo "$GITHUB_REPOSITORY" --target main \
-              --title "TD Vexa $TAG" \
-              --notes "Due installer: TD-Vexa-Server per il PC che tiene i dati, TD-Vexa-Postazione per gli altri PC. 7 giorni di prova. Firmati digitalmente da Tastiere Digitali."
+              --title "$NOME $TAG" \
+              --notes "Due installer: $SIGLA-Server per il PC che tiene i dati, $SIGLA-Postazione per gli altri PC. 7 giorni di prova. Firmati digitalmente da Tastiere Digitali."
           fi
 
       # la pagina di questa repo: README e schermate, mai il codice
@@ -163,8 +179,10 @@ jobs:
           # le figure dell'uso dal browser stanno nel sorgente: le fa il giro nel browser (tests/web_giro.py)
           cp vetrina/screenshots/*.png vetrina-repo/screenshots/ 2>/dev/null || true
           cd vetrina-repo
-          git config user.name "TD Vexa"
+          git config user.name "${NOME:-TD Vexa}"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add README.md screenshots 2>/dev/null || git add README.md
-          git diff --cached --quiet || git commit -q -m "TD Vexa $TAG"
-          git push -q origin HEAD:main
+          git diff --cached --quiet && exit 0
+          git commit -q -m "$NOME $TAG"
+          manda() { for prova in 1 2 3; do git push -q origin HEAD:main && return 0; echo "::warning::push rifiutato da GitHub (prova $prova di 3)"; [ $prova = 3 ] || { sleep $((prova * 20)); git pull -q --rebase origin main || true; }; done; return 1; }
+          manda
